@@ -8,6 +8,18 @@ type AuthResponse = {
     expiresIn: number;
 }
 
+type PageResponse<T> = {
+    content?: T[];
+    // Spring Data >= 3.3 "VIA_DTO" serialization
+    page?: { size: number; number: number; totalElements: number; totalPages: number };
+    // Legacy PageImpl serialization
+    totalPages?: number;
+    last?: boolean;
+}
+
+// Music API enforces spring.data.web.pageable.max-page-size (200)
+const MAX_PAGE_SIZE = 200;
+
 type FailedRequest = {
     resolve: (token: string) => void;
     reject: (error: unknown) => void;
@@ -77,9 +89,12 @@ export class MusicApi {
     }
 
     public async getPlaylists(): Promise<Playlist[]> {
-        const res = await this.api.get('/playlists');
-        if (res.status < 200 || res.status >= 300) return [];
-        return res.data?.content;
+        try {
+            return await this.getAllPages<Playlist>('/playlists');
+        } catch (e) {
+            console.error('[Main] Failed to fetch playlists:', e);
+            return [];
+        }
     }
 
     public async getPlaylistTracks(id: string): Promise<PlaylistTrack[]> {
@@ -90,12 +105,32 @@ export class MusicApi {
 
     public async getTracks(size?: number, sort: string = 'title', direction: 'asc' | 'desc' = 'asc'): Promise<MATrack[]> {
         const params: Record<string, unknown> = {};
-        params.size = size;
         if (sort) params.sort = `${sort},${direction}`;
 
-        const res = await this.api.get<{ content: MATrack[] }>('/tracks', {params});
-        if (res.status < 200 || res.status >= 300) throw new Error(`Get tracks request failed with status ${res.status}`);
-        return res.data?.content ?? [];
+        return this.getAllPages<MATrack>('/tracks', params, size);
+    }
+
+    /**
+     * Fetches every page of a paginated Music API endpoint.
+     * @param limit optional maximum number of items to return (all items if omitted)
+     */
+    private async getAllPages<T>(url: string, params: Record<string, unknown> = {}, limit?: number): Promise<T[]> {
+        const items: T[] = [];
+        const pageSize = limit && limit > 0 ? Math.min(limit, MAX_PAGE_SIZE) : MAX_PAGE_SIZE;
+
+        for (let page = 0; ; page++) {
+            const res = await this.api.get<PageResponse<T>>(url, {params: {...params, page, size: pageSize}});
+            if (res.status < 200 || res.status >= 300) throw new Error(`GET ${url} failed with status ${res.status}`);
+
+            const content = res.data?.content ?? [];
+            items.push(...content);
+
+            if (limit && limit > 0 && items.length >= limit) return items.slice(0, limit);
+
+            const totalPages = res.data?.page?.totalPages ?? res.data?.totalPages;
+            const isLast = totalPages !== undefined ? page + 1 >= totalPages : (res.data?.last ?? content.length < pageSize);
+            if (isLast || content.length === 0) return items;
+        }
     }
 
     public getStreamProxy = (audioUrl: string): string => {

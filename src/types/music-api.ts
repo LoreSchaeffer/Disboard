@@ -36,5 +36,5 @@ export type MATrack = {
     track_number: number;
     total_tracks: number
     duration: number;
-    added_at: string;
+    addedAt: string;
 }

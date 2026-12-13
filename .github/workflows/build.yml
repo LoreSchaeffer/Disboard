@@ -52,3 +52,20 @@ jobs:
             dist/*.AppImage
             dist/*.zip
             dist/*.deb
+
+  release:
+    name: Publish Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Publish Draft Release
+        run: |
+          TAG="v$(node -p "require('./package.json').version")"
+          echo "Publishing release $TAG"
+          gh release edit "$TAG" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
